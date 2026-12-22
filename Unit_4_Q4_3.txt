@@ -1,0 +1,219 @@
+-- Name            : Karan Raj Gupta
+-- Roll Number     : RU-25-10653
+-- Unit Number     : 4
+-- Question Number : 4.3
+-- Practical Title : Transaction Schedule and Concurrency Control Simulator
+-- Two real sessions (T1, T2) are opened with the dblink extension.
+-- If your server needs a password, run with:
+--   psql -v conn="host=localhost user=postgres password=YOURPASS" -d dbms_practical -f Unit_4_Q4_3.sql
+\if :{?conn}
+\else
+  \set conn ''
+\endif
+DROP SCHEMA IF EXISTS q4_3 CASCADE;
+psql:Unit_4_Q4_3.sql:15: NOTICE:  drop cascades to table q4_3.account
+DROP SCHEMA
+CREATE SCHEMA q4_3;
+CREATE SCHEMA
+SET search_path TO q4_3;
+SET
+CREATE EXTENSION IF NOT EXISTS dblink WITH SCHEMA public;
+psql:Unit_4_Q4_3.sql:18: NOTICE:  extension "dblink" already exists, skipping
+CREATE EXTENSION
+CREATE TABLE account (
+    acc_no  INT PRIMARY KEY,
+    holder  VARCHAR(40) NOT NULL,
+    balance NUMERIC(10,2) NOT NULL CHECK (balance >= 0)
+);
+CREATE TABLE
+INSERT INTO account VALUES (1,'Riya',1000), (2,'Arjun',500);
+INSERT 0 2
+SELECT format('dbname=%s %s', current_database(), :'conn') AS dsn \gset
+SELECT public.dblink_connect('t1', :'dsn');
+ dblink_connect 
+----------------
+ OK
+(1 row)
+
+SELECT public.dblink_connect('t2', :'dsn');
+ dblink_connect 
+----------------
+ OK
+(1 row)
+
+\echo '=== A. LOST UPDATE: T1 withdraws 100, T2 withdraws 200. Correct balance = 700 ==='
+=== A. LOST UPDATE: T1 withdraws 100, T2 withdraws 200. Correct balance = 700 ===
+SELECT public.dblink_exec('t1','BEGIN');
+ dblink_exec 
+-------------
+ BEGIN
+(1 row)
+
+SELECT public.dblink_exec('t2','BEGIN');
+ dblink_exec 
+-------------
+ BEGIN
+(1 row)
+
+SELECT bal AS t1_reads FROM public.dblink('t1','SELECT balance FROM q4_3.account WHERE acc_no=1') AS r(bal NUMERIC) \gset
+SELECT bal AS t2_reads FROM public.dblink('t2','SELECT balance FROM q4_3.account WHERE acc_no=1') AS r(bal NUMERIC) \gset
+\echo 'T1 read' :t1_reads ', T2 read' :t2_reads
+T1 read 1000.00 , T2 read 1000.00
+SELECT public.dblink_exec('t1', format('UPDATE q4_3.account SET balance=%s WHERE acc_no=1', :t1_reads - 100));
+ dblink_exec 
+-------------
+ UPDATE 1
+(1 row)
+
+SELECT public.dblink_exec('t1','COMMIT');
+ dblink_exec 
+-------------
+ COMMIT
+(1 row)
+
+SELECT public.dblink_exec('t2', format('UPDATE q4_3.account SET balance=%s WHERE acc_no=1', :t2_reads - 200));
+ dblink_exec 
+-------------
+ UPDATE 1
+(1 row)
+
+SELECT public.dblink_exec('t2','COMMIT');
+ dblink_exec 
+-------------
+ COMMIT
+(1 row)
+
+\echo 'Result (T1 update is lost):'
+Result (T1 update is lost):
+SELECT * FROM account WHERE acc_no = 1;
+ acc_no | holder | balance 
+--------+--------+---------
+      1 | Riya   |  800.00
+(1 row)
+
+\echo '=== B. CORRECTED: row lock with SELECT ... FOR UPDATE ==='
+=== B. CORRECTED: row lock with SELECT ... FOR UPDATE ===
+UPDATE account SET balance = 1000 WHERE acc_no = 1;
+UPDATE 1
+SELECT public.dblink_exec('t1','BEGIN');
+ dblink_exec 
+-------------
+ BEGIN
+(1 row)
+
+SELECT public.dblink_exec('t2','BEGIN');
+ dblink_exec 
+-------------
+ BEGIN
+(1 row)
+
+SELECT bal AS t1_reads FROM public.dblink('t1','SELECT balance FROM q4_3.account WHERE acc_no=1 FOR UPDATE') AS r(bal NUMERIC) \gset
+SELECT public.dblink_send_query('t2','SELECT balance FROM q4_3.account WHERE acc_no=1 FOR UPDATE');
+ dblink_send_query 
+-------------------
+                 1
+(1 row)
+
+SELECT pg_sleep(1);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+\echo 'Is T2 still waiting for the lock? (1 = yes)'
+Is T2 still waiting for the lock? (1 = yes)
+SELECT public.dblink_is_busy('t2');
+ dblink_is_busy 
+----------------
+              1
+(1 row)
+
+SELECT public.dblink_exec('t1', format('UPDATE q4_3.account SET balance=%s WHERE acc_no=1', :t1_reads - 100));
+ dblink_exec 
+-------------
+ UPDATE 1
+(1 row)
+
+SELECT public.dblink_exec('t1','COMMIT');
+ dblink_exec 
+-------------
+ COMMIT
+(1 row)
+
+SELECT bal AS t2_reads FROM public.dblink_get_result('t2') AS r(bal NUMERIC) \gset
+SELECT * FROM public.dblink_get_result('t2') AS r(bal NUMERIC);   -- clear the async result
+ bal 
+-----
+(0 rows)
+
+\echo 'T2 now reads' :t2_reads
+T2 now reads 900.00
+SELECT public.dblink_exec('t2', format('UPDATE q4_3.account SET balance=%s WHERE acc_no=1', :t2_reads - 200));
+ dblink_exec 
+-------------
+ UPDATE 1
+(1 row)
+
+SELECT public.dblink_exec('t2','COMMIT');
+ dblink_exec 
+-------------
+ COMMIT
+(1 row)
+
+\echo 'Result (both withdrawals applied):'
+Result (both withdrawals applied):
+SELECT * FROM account WHERE acc_no = 1;
+ acc_no | holder | balance 
+--------+--------+---------
+      1 | Riya   |  700.00
+(1 row)
+
+SELECT public.dblink_disconnect('t1');
+ dblink_disconnect 
+-------------------
+ OK
+(1 row)
+
+SELECT public.dblink_disconnect('t2');
+ dblink_disconnect 
+-------------------
+ OK
+(1 row)
+
+\echo '=== C. COMMIT: transfer 100 from account 1 to account 2 ==='
+=== C. COMMIT: transfer 100 from account 1 to account 2 ===
+BEGIN;
+BEGIN
+UPDATE account SET balance = balance - 100 WHERE acc_no = 1;
+UPDATE 1
+UPDATE account SET balance = balance + 100 WHERE acc_no = 2;
+UPDATE 1
+COMMIT;
+COMMIT
+SELECT * FROM account ORDER BY acc_no;
+ acc_no | holder | balance 
+--------+--------+---------
+      1 | Riya   |  600.00
+      2 | Arjun  |  600.00
+(2 rows)
+
+\echo '=== D. ROLLBACK: a transfer is cancelled ==='
+=== D. ROLLBACK: a transfer is cancelled ===
+BEGIN;
+BEGIN
+UPDATE account SET balance = balance + 5000 WHERE acc_no = 2;
+UPDATE 1
+\echo '--- EXPECTED ERROR: insufficient balance ---'
+--- EXPECTED ERROR: insufficient balance ---
+UPDATE account SET balance = balance - 5000 WHERE acc_no = 1;
+psql:Unit_4_Q4_3.sql:77: ERROR:  new row for relation "account" violates check constraint "account_balance_check"
+DETAIL:  Failing row contains (1, Riya, -4400.00).
+ROLLBACK;
+ROLLBACK
+SELECT * FROM account ORDER BY acc_no;
+ acc_no | holder | balance 
+--------+--------+---------
+      1 | Riya   |  600.00
+      2 | Arjun  |  600.00
+(2 rows)
+

@@ -1,0 +1,143 @@
+-- Name            : Karan Raj Gupta
+-- Roll Number     : RU-25-10653
+-- Unit Number     : 5
+-- Question Number : 5.1
+-- Practical Title : PL/pgSQL Stored Procedure and Function Toolkit
+DROP SCHEMA IF EXISTS q5_1 CASCADE;
+psql:Unit_5_Q5_1.sql:7: NOTICE:  drop cascades to 4 other objects
+DETAIL:  drop cascades to table q5_1.employee
+drop cascades to table q5_1.salary_transaction
+drop cascades to function q5_1.net_salary(numeric,numeric,numeric)
+drop cascades to function q5_1.process_payroll(character varying,date)
+DROP SCHEMA
+CREATE SCHEMA q5_1;
+CREATE SCHEMA
+SET search_path TO q5_1;
+SET
+CREATE TABLE employee (
+    emp_id     INT PRIMARY KEY,
+    name       VARCHAR(60) NOT NULL,
+    dept       VARCHAR(30) NOT NULL,
+    basic_pay  NUMERIC(10,2) NOT NULL CHECK (basic_pay > 0),
+    allowances NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (allowances >= 0),
+    deductions NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (deductions >= 0)
+);
+CREATE TABLE
+CREATE TABLE salary_transaction (
+    txn_id     SERIAL PRIMARY KEY,
+    emp_id     INT NOT NULL REFERENCES employee,
+    pay_month  DATE NOT NULL,
+    net_salary NUMERIC(10,2) NOT NULL,
+    band       VARCHAR(10) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT now(),
+    UNIQUE (emp_id, pay_month)
+);
+CREATE TABLE
+INSERT INTO employee VALUES
+ (1,'Asha','IT',60000,12000,5000), (2,'Vikram','IT',40000,8000,3000),
+ (3,'Neha','HR',35000,5000,2000), (4,'Imran','IT',80000,15000,9000);
+INSERT 0 4
+CREATE FUNCTION net_salary(p_basic NUMERIC, p_allow NUMERIC, p_deduct NUMERIC)
+RETURNS NUMERIC LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    IF p_basic IS NULL OR p_allow IS NULL OR p_deduct IS NULL THEN
+        RAISE EXCEPTION 'Salary components cannot be NULL';
+    ELSIF p_basic < 0 OR p_allow < 0 OR p_deduct < 0 THEN
+        RAISE EXCEPTION 'Salary components cannot be negative';
+    ELSIF p_deduct > p_basic + p_allow THEN
+        RAISE EXCEPTION 'Deductions exceed gross salary';
+    END IF;
+    RETURN p_basic + p_allow - p_deduct;
+END $$;
+CREATE FUNCTION
+CREATE PROCEDURE process_payroll(p_dept VARCHAR, p_month DATE)
+LANGUAGE plpgsql AS $$
+DECLARE
+    cur CURSOR FOR SELECT * FROM q5_1.employee WHERE dept = p_dept ORDER BY emp_id;
+    emp     q5_1.employee%ROWTYPE;
+    v_net   NUMERIC;
+    v_band  VARCHAR(10);
+    v_count INT := 0;
+BEGIN
+    IF p_month IS NULL THEN
+        RAISE EXCEPTION 'Pay month is required';
+    END IF;
+
+    OPEN cur;
+    LOOP
+        FETCH cur INTO emp;
+        EXIT WHEN NOT FOUND;
+
+        v_net := q5_1.net_salary(emp.basic_pay, emp.allowances, emp.deductions);
+        IF v_net >= 70000 THEN
+            v_band := 'HIGH';
+        ELSE
+            v_band := 'STANDARD';
+        END IF;
+
+        BEGIN
+            INSERT INTO q5_1.salary_transaction (emp_id, pay_month, net_salary, band)
+            VALUES (emp.emp_id, date_trunc('month', p_month), v_net, v_band);
+            v_count := v_count + 1;
+        EXCEPTION WHEN unique_violation THEN
+            RAISE NOTICE 'Employee % is already paid for this month, skipped', emp.emp_id;
+        END;
+    END LOOP;
+    CLOSE cur;
+
+    IF v_count = 0 THEN
+        RAISE NOTICE 'No new payments for department %', p_dept;
+    ELSE
+        RAISE NOTICE '% employee(s) paid in %', v_count, p_dept;
+    END IF;
+END $$;
+CREATE PROCEDURE
+\echo '--- Valid: function call ---'
+--- Valid: function call ---
+SELECT net_salary(50000, 10000, 4000);
+ net_salary 
+------------
+      56000
+(1 row)
+
+\echo '--- Valid: monthly payroll for IT ---'
+--- Valid: monthly payroll for IT ---
+CALL process_payroll('IT', DATE '2026-12-01');
+psql:Unit_5_Q5_1.sql:90: NOTICE:  3 employee(s) paid in IT
+CALL
+SELECT emp_id, pay_month, net_salary, band FROM salary_transaction ORDER BY emp_id;
+ emp_id | pay_month  | net_salary |   band   
+--------+------------+------------+----------
+      1 | 2026-12-01 |   67000.00 | STANDARD
+      2 | 2026-12-01 |   45000.00 | STANDARD
+      4 | 2026-12-01 |   86000.00 | HIGH
+(3 rows)
+
+\echo '--- Running the same month again (handled exception) ---'
+--- Running the same month again (handled exception) ---
+CALL process_payroll('IT', DATE '2026-12-01');
+psql:Unit_5_Q5_1.sql:93: NOTICE:  Employee 1 is already paid for this month, skipped
+psql:Unit_5_Q5_1.sql:93: NOTICE:  Employee 2 is already paid for this month, skipped
+psql:Unit_5_Q5_1.sql:93: NOTICE:  Employee 4 is already paid for this month, skipped
+psql:Unit_5_Q5_1.sql:93: NOTICE:  No new payments for department IT
+CALL
+\echo '--- Unknown department ---'
+--- Unknown department ---
+CALL process_payroll('Sales', DATE '2026-12-01');
+psql:Unit_5_Q5_1.sql:95: NOTICE:  No new payments for department Sales
+CALL
+\echo '--- EXPECTED ERROR: negative basic pay ---'
+--- EXPECTED ERROR: negative basic pay ---
+SELECT net_salary(-1, 0, 0);
+psql:Unit_5_Q5_1.sql:97: ERROR:  Salary components cannot be negative
+CONTEXT:  PL/pgSQL function net_salary(numeric,numeric,numeric) line 6 at RAISE
+\echo '--- EXPECTED ERROR: deductions exceed gross ---'
+--- EXPECTED ERROR: deductions exceed gross ---
+SELECT net_salary(1000, 0, 5000);
+psql:Unit_5_Q5_1.sql:99: ERROR:  Deductions exceed gross salary
+CONTEXT:  PL/pgSQL function net_salary(numeric,numeric,numeric) line 8 at RAISE
+\echo '--- EXPECTED ERROR: NULL month ---'
+--- EXPECTED ERROR: NULL month ---
+CALL process_payroll('IT', NULL);
+psql:Unit_5_Q5_1.sql:101: ERROR:  Pay month is required
+CONTEXT:  PL/pgSQL function process_payroll(character varying,date) line 10 at RAISE

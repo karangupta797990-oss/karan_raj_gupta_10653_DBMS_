@@ -1,0 +1,108 @@
+-- Name            : Karan Raj Gupta
+-- Roll Number     : RU-25-10653
+-- Unit Number     : 2
+-- Question Number : 2.2
+-- Practical Title : Relational Model, Keys and Integrity Constraints
+DROP SCHEMA IF EXISTS q2_2 CASCADE;
+psql:Unit_2_Q2_2.sql:7: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to table q2_2.student
+drop cascades to table q2_2.subject
+drop cascades to table q2_2.exam
+drop cascades to table q2_2.question
+drop cascades to table q2_2.student_response
+DROP SCHEMA
+CREATE SCHEMA q2_2;
+CREATE SCHEMA
+SET search_path TO q2_2;
+SET
+-- Candidate keys: {student_id}, {email}          Primary key: student_id
+CREATE TABLE student (
+    student_id INT PRIMARY KEY,
+    name       VARCHAR(60) NOT NULL,
+    email      VARCHAR(80) NOT NULL UNIQUE
+);
+CREATE TABLE
+-- Candidate keys: {subject_id}, {subject_code}   Primary key: subject_id
+CREATE TABLE subject (
+    subject_id   INT PRIMARY KEY,
+    subject_code VARCHAR(8) NOT NULL UNIQUE,
+    title        VARCHAR(60) NOT NULL
+);
+CREATE TABLE
+-- Candidate keys: {exam_id}, {subject_id, exam_date}
+CREATE TABLE exam (
+    exam_id      INT PRIMARY KEY,
+    subject_id   INT NOT NULL REFERENCES subject,
+    exam_date    DATE NOT NULL,
+    duration_min INT NOT NULL CHECK (duration_min BETWEEN 15 AND 180),
+    UNIQUE (subject_id, exam_date)
+);
+CREATE TABLE
+-- Candidate keys: {question_id}, {exam_id, question_no}
+CREATE TABLE question (
+    question_id    INT PRIMARY KEY,
+    exam_id        INT NOT NULL REFERENCES exam ON DELETE CASCADE,
+    question_no    INT NOT NULL CHECK (question_no > 0),
+    question_text  TEXT NOT NULL,
+    correct_option CHAR(1) NOT NULL CHECK (correct_option IN ('A','B','C','D')),
+    marks          INT NOT NULL CHECK (marks > 0),
+    UNIQUE (exam_id, question_no)
+);
+CREATE TABLE
+-- Candidate key and primary key: {student_id, question_id}
+CREATE TABLE student_response (
+    student_id      INT REFERENCES student,
+    question_id     INT REFERENCES question,
+    selected_option CHAR(1) CHECK (selected_option IN ('A','B','C','D')),
+    PRIMARY KEY (student_id, question_id)
+);
+CREATE TABLE
+INSERT INTO student VALUES (1,'Aarav','aarav@uni.edu'), (2,'Diya','diya@uni.edu');
+INSERT 0 2
+INSERT INTO subject VALUES (1,'CS301','DBMS');
+INSERT 0 1
+INSERT INTO exam VALUES (1,1,'2026-12-10',60);
+INSERT 0 1
+INSERT INTO question VALUES
+ (1,1,1,'Which key uniquely identifies a row?','A',2),
+ (2,1,2,'Which command removes a table?','C',2);
+INSERT 0 2
+INSERT INTO student_response VALUES (1,1,'A'), (1,2,'C'), (2,1,'B'), (2,2,'C');
+INSERT 0 4
+\echo '--- Scores ---'
+--- Scores ---
+SELECT s.name,
+       SUM(CASE WHEN r.selected_option = q.correct_option THEN q.marks ELSE 0 END) AS score
+FROM student s JOIN student_response r USING (student_id) JOIN question q USING (question_id)
+GROUP BY s.student_id ORDER BY s.student_id;
+ name  | score 
+-------+-------
+ Aarav |     4
+ Diya  |     2
+(2 rows)
+
+\echo '--- EXPECTED ERROR 1 (entity integrity): NULL primary key ---'
+--- EXPECTED ERROR 1 (entity integrity): NULL primary key ---
+INSERT INTO student VALUES (NULL,'Ghost','ghost@uni.edu');
+psql:Unit_2_Q2_2.sql:64: ERROR:  null value in column "student_id" of relation "student" violates not-null constraint
+DETAIL:  Failing row contains (null, Ghost, ghost@uni.edu).
+\echo '--- EXPECTED ERROR 2 (key constraint): duplicate email ---'
+--- EXPECTED ERROR 2 (key constraint): duplicate email ---
+INSERT INTO student VALUES (3,'Copy','aarav@uni.edu');
+psql:Unit_2_Q2_2.sql:66: ERROR:  duplicate key value violates unique constraint "student_email_key"
+DETAIL:  Key (email)=(aarav@uni.edu) already exists.
+\echo '--- EXPECTED ERROR 3 (domain): option outside A-D ---'
+--- EXPECTED ERROR 3 (domain): option outside A-D ---
+UPDATE student_response SET selected_option = 'E' WHERE student_id = 1 AND question_id = 1;
+psql:Unit_2_Q2_2.sql:68: ERROR:  new row for relation "student_response" violates check constraint "student_response_selected_option_check"
+DETAIL:  Failing row contains (1, 1, E).
+\echo '--- EXPECTED ERROR 4 (referential): response from unknown student ---'
+--- EXPECTED ERROR 4 (referential): response from unknown student ---
+INSERT INTO student_response VALUES (99,1,'A');
+psql:Unit_2_Q2_2.sql:70: ERROR:  insert or update on table "student_response" violates foreign key constraint "student_response_student_id_fkey"
+DETAIL:  Key (student_id)=(99) is not present in table "student".
+\echo '--- EXPECTED ERROR 5 (referential): deleting a student who has responses ---'
+--- EXPECTED ERROR 5 (referential): deleting a student who has responses ---
+DELETE FROM student WHERE student_id = 1;
+psql:Unit_2_Q2_2.sql:72: ERROR:  update or delete on table "student" violates foreign key constraint "student_response_student_id_fkey" on table "student_response"
+DETAIL:  Key (student_id)=(1) is still referenced from table "student_response".

@@ -1,0 +1,138 @@
+-- Name            : Karan Raj Gupta
+-- Roll Number     : RU-25-10653
+-- Unit Number     : 4
+-- Question Number : 4.2
+-- Practical Title : Normalization Case Study: 1NF to BCNF
+DROP SCHEMA IF EXISTS q4_2 CASCADE;
+psql:Unit_4_Q4_2.sql:7: NOTICE:  drop cascades to 6 other objects
+DETAIL:  drop cascades to table q4_2.order_flat
+drop cascades to table q4_2.customer
+drop cascades to table q4_2.product
+drop cascades to table q4_2.orders
+drop cascades to table q4_2.order_item
+drop cascades to view q4_2.rejoined
+DROP SCHEMA
+CREATE SCHEMA q4_2;
+CREATE SCHEMA
+SET search_path TO q4_2;
+SET
+-- Single table in 1NF: atomic values, key (order_id, product_id)
+CREATE TABLE order_flat (
+    order_id      INT,
+    order_date    DATE NOT NULL,
+    customer_id   INT NOT NULL,
+    customer_name VARCHAR(60) NOT NULL,
+    customer_city VARCHAR(40) NOT NULL,
+    product_id    INT,
+    product_name  VARCHAR(60) NOT NULL,
+    unit_price    NUMERIC(10,2) NOT NULL,
+    quantity      INT NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (order_id, product_id)
+);
+CREATE TABLE
+INSERT INTO order_flat VALUES
+ (1,'2026-11-01',10,'Riya','Bhopal',100,'Pen',10,5),
+ (1,'2026-11-01',10,'Riya','Bhopal',101,'Bag',800,1),
+ (2,'2026-11-03',11,'Arjun','Indore',100,'Pen',10,2),
+ (3,'2026-11-05',10,'Riya','Bhopal',102,'Lamp',450,1);
+INSERT 0 4
+\echo '--- Original 1NF table ---'
+--- Original 1NF table ---
+SELECT * FROM order_flat ORDER BY order_id, product_id;
+ order_id | order_date | customer_id | customer_name | customer_city | product_id | product_name | unit_price | quantity 
+----------+------------+-------------+---------------+---------------+------------+--------------+------------+----------
+        1 | 2026-11-01 |          10 | Riya          | Bhopal        |        100 | Pen          |      10.00 |        5
+        1 | 2026-11-01 |          10 | Riya          | Bhopal        |        101 | Bag          |     800.00 |        1
+        2 | 2026-11-03 |          11 | Arjun         | Indore        |        100 | Pen          |      10.00 |        2
+        3 | 2026-11-05 |          10 | Riya          | Bhopal        |        102 | Lamp         |     450.00 |        1
+(4 rows)
+
+-- BCNF decomposition
+CREATE TABLE customer (
+    customer_id   INT PRIMARY KEY,
+    customer_name VARCHAR(60) NOT NULL,
+    customer_city VARCHAR(40) NOT NULL
+);
+CREATE TABLE
+CREATE TABLE product (
+    product_id   INT PRIMARY KEY,
+    product_name VARCHAR(60) NOT NULL,
+    unit_price   NUMERIC(10,2) NOT NULL
+);
+CREATE TABLE
+CREATE TABLE orders (
+    order_id    INT PRIMARY KEY,
+    order_date  DATE NOT NULL,
+    customer_id INT NOT NULL REFERENCES customer
+);
+CREATE TABLE
+CREATE TABLE order_item (
+    order_id   INT REFERENCES orders,
+    product_id INT REFERENCES product,
+    quantity   INT NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (order_id, product_id)
+);
+CREATE TABLE
+INSERT INTO customer   SELECT DISTINCT customer_id, customer_name, customer_city FROM order_flat;
+INSERT 0 2
+INSERT INTO product    SELECT DISTINCT product_id, product_name, unit_price FROM order_flat;
+INSERT 0 3
+INSERT INTO orders     SELECT DISTINCT order_id, order_date, customer_id FROM order_flat;
+INSERT 0 3
+INSERT INTO order_item SELECT order_id, product_id, quantity FROM order_flat;
+INSERT 0 4
+CREATE VIEW rejoined AS
+SELECT o.order_id, o.order_date, c.customer_id, c.customer_name, c.customer_city,
+       p.product_id, p.product_name, p.unit_price, i.quantity
+FROM order_item i
+JOIN orders o USING (order_id)
+JOIN customer c USING (customer_id)
+JOIN product p USING (product_id);
+CREATE VIEW
+\echo '--- Lossless join check: both counts must be 0 ---'
+--- Lossless join check: both counts must be 0 ---
+SELECT
+ (SELECT COUNT(*) FROM (SELECT * FROM order_flat EXCEPT SELECT * FROM rejoined) a) AS missing_rows,
+ (SELECT COUNT(*) FROM (SELECT * FROM rejoined EXCEPT SELECT * FROM order_flat) b) AS spurious_rows;
+ missing_rows | spurious_rows 
+--------------+---------------
+            0 |             0
+(1 row)
+
+\echo '--- Insertion anomaly removed: a product can exist without an order ---'
+--- Insertion anomaly removed: a product can exist without an order ---
+INSERT INTO product VALUES (103,'Bottle',250);
+INSERT 0 1
+SELECT * FROM product ORDER BY product_id;
+ product_id | product_name | unit_price 
+------------+--------------+------------
+        100 | Pen          |      10.00
+        101 | Bag          |     800.00
+        102 | Lamp         |     450.00
+        103 | Bottle       |     250.00
+(4 rows)
+
+\echo '--- Update anomaly removed: the city is changed in one row only ---'
+--- Update anomaly removed: the city is changed in one row only ---
+UPDATE customer SET customer_city = 'Jabalpur' WHERE customer_id = 10;
+UPDATE 1
+SELECT DISTINCT customer_id, customer_city FROM rejoined ORDER BY customer_id;
+ customer_id | customer_city 
+-------------+---------------
+          10 | Jabalpur
+          11 | Indore
+(2 rows)
+
+\echo '--- Deletion anomaly removed: cancelling order 2 keeps the customer ---'
+--- Deletion anomaly removed: cancelling order 2 keeps the customer ---
+DELETE FROM order_item WHERE order_id = 2;
+DELETE 1
+DELETE FROM orders WHERE order_id = 2;
+DELETE 1
+SELECT * FROM customer ORDER BY customer_id;
+ customer_id | customer_name | customer_city 
+-------------+---------------+---------------
+          10 | Riya          | Jabalpur
+          11 | Arjun         | Indore
+(2 rows)
+
